@@ -255,11 +255,16 @@ export async function saveDeliveryPayload(deliveryId, payloadJson) {
 
 export async function markDeliverySent(deliveryId, httpCode) {
   await ensureReady();
+  // Once a postback is delivered it is never resent, so the stored payload
+  // (which carries the customer's email/phone) has no further purpose.
+  // Clear it immediately rather than waiting for the nightly retention purge —
+  // this is the main lever for not holding PII any longer than necessary.
   await pool.query(`
     UPDATE deliveries SET
       status = 'sent', last_http_code = $1, last_error = NULL,
       sent_at = NOW(), updated_at = NOW(),
-      attempts = attempts + 1
+      attempts = attempts + 1,
+      payload = NULL
     WHERE id = $2
   `, [httpCode, deliveryId]);
 }
@@ -413,15 +418,31 @@ export async function getShopifyTokenSet(shop) {
 
 // ── Retention / GDPR ────────────────────────────────────────────────────────
 
-export async function purgeOldDeliveries(days = 90) {
+// `days` bounds how long a 'failed' row (and its stored payload, which still
+// holds the customer's email/phone until a retry succeeds or attempts run
+// out) is kept. Retries stop after MAX_ATTEMPTS (~24h), so 14 days is ample
+// margin, not 90. 'sent' rows have no payload left (cleared in
+// markDeliverySent) so purging them is just light housekeeping.
+export async function purgeOldDeliveries(days = 14) {
   await ensureReady();
-  const { rowCount } = await pool.query(
+  const { rowCount: resolved } = await pool.query(
     `DELETE FROM deliveries
      WHERE updated_at < NOW() - ($1 || ' days')::interval
        AND status IN ('sent', 'failed')`,
     [days]
   );
-  return rowCount;
+  // Safety net: rows that never reach 'sent'/'failed' (e.g. stuck mid-process,
+  // or a shop uninstalled before a retry resolved) would otherwise sit here
+  // indefinitely with their payload intact. Strip the payload once they're
+  // clearly stale rather than waiting on a status transition that may never
+  // come.
+  const { rowCount: stale } = await pool.query(
+    `UPDATE deliveries SET payload = NULL
+     WHERE payload IS NOT NULL
+       AND updated_at < NOW() - ($1 || ' days')::interval`,
+    [String(Math.max(days, 30))]
+  );
+  return resolved + stale;
 }
 
 export async function deleteShopData(shop) {

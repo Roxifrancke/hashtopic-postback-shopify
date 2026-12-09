@@ -27,11 +27,13 @@ export function startRetryWorker() {
     }
   });
 
-  // Nightly retention purge: drop completed delivery rows older than 90 days.
+  // Nightly retention purge: drop completed delivery rows after 14 days, and
+  // strip any leftover payload (customer email/phone) from rows that never
+  // resolved. See purgeOldDeliveries for why 14 days is enough.
   cron.schedule("0 3 * * *", async () => {
     try {
-      const n = await purgeOldDeliveries(90);
-      if (n > 0) console.log(`[MS Retention] Purged ${n} delivery rows older than 90 days.`);
+      const n = await purgeOldDeliveries(14);
+      if (n > 0) console.log(`[MS Retention] Purged/redacted ${n} delivery rows.`);
     } catch (err) {
       console.error("[MS Retention] Purge failed:", err);
     }
