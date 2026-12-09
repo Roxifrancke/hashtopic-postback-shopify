@@ -440,7 +440,7 @@ export async function purgeOldDeliveries(days = 14) {
     `UPDATE deliveries SET payload = NULL
      WHERE payload IS NOT NULL
        AND updated_at < NOW() - ($1 || ' days')::interval`,
-    [String(Math.max(days, 30))]
+    [String(days)]
   );
   return resolved + stale;
 }
