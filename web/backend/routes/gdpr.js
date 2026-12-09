@@ -28,20 +28,24 @@ function verifyHmac(req) {
   }
 }
 
-// customers/data_request — we do not store customer PII at rest. The deliveries
-// table only contains shop domain, Shopify order ID, and delivery status. Any
-// customer PII (email, phone) is forwarded in-transit to the merchant's
-// configured postback URL and not retained by this app.
+// customers/data_request — the only customer PII this app handles is the
+// order's email/phone, forwarded in-transit to the merchant's configured
+// postback URL. A copy is held briefly in the `deliveries.payload` column
+// so a failed delivery can be retried, but it is cleared as soon as the
+// delivery succeeds (markDeliverySent) and purged within 14 days regardless
+// (purgeOldDeliveries) — it is not retained long-term.
 router.post("/customers_data_request", rawBody, (req, res) => {
   if (!verifyHmac(req)) return res.status(401).send("Unauthorized");
-  console.log("[GDPR] customers_data_request — no customer PII stored at rest.");
+  console.log("[GDPR] customers_data_request — email/phone held only transiently for delivery retries (<=14 days), not retained long-term.");
   res.status(200).send("OK");
 });
 
-// customers/redact — nothing to redact because no customer PII is stored at rest.
+// customers/redact — no long-term customer PII store to redact from; any
+// transient delivery-payload copy for this shop is removed by shop_redact
+// below, and otherwise ages out within 14 days via purgeOldDeliveries.
 router.post("/customers_redact", rawBody, (req, res) => {
   if (!verifyHmac(req)) return res.status(401).send("Unauthorized");
-  console.log("[GDPR] customers_redact — no customer PII stored at rest.");
+  console.log("[GDPR] customers_redact — no long-term customer PII store; transient delivery payloads are shop_redact'd or age out within 14 days.");
   res.status(200).send("OK");
 });
 
